@@ -1,52 +1,56 @@
 package com.todo_app.config;
 
-import java.util.Date;
-
-import javax.crypto.SecretKey;
-
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.security.core.Authentication;
-import org.springframework.stereotype.Component;
-
-import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.SignatureAlgorithm;
 import io.jsonwebtoken.security.Keys;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+
+import javax.crypto.SecretKey;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Base64;
+import java.util.Date;
 
 @Component
 public class JwtTokenProvider {
 
-    private final SecretKey JWT_SECRET_KEY;
-    private final long JWT_EXPIRATION;
+    private final SecretKey key;
+    private final long expiration;
 
-    public JwtTokenProvider(@Value("${jwt.expiration}") long jwtExpiration) {
-        this.JWT_SECRET_KEY = Keys.secretKeyFor(SignatureAlgorithm.HS512);
-        this.JWT_EXPIRATION = jwtExpiration;
+    public JwtTokenProvider(@Value("${jwt.secret:}") String secret,
+            @Value("${jwt.secret-file:.jwt-secret}") String secretFile,
+            @Value("${jwt.expiration}") long expiration) throws IOException {
+        String value = secret.isBlank() ? loadOrCreate(Path.of(secretFile)) : secret;
+        this.key = Keys.hmacShaKeyFor(value.getBytes(StandardCharsets.UTF_8));
+        this.expiration = expiration;
     }
 
-    public String generateToken(Authentication authentication) {
-        String username = authentication.getName();
-        Date now = new Date();
-        Date expiryDate = new Date(now.getTime() + JWT_EXPIRATION);
+    /** Keeps the generated key on disk so that sessions survive a restart. */
+    private static String loadOrCreate(Path file) throws IOException {
+        if (Files.exists(file)) {
+            return Files.readString(file).trim();
+        }
+        String generated = Base64.getEncoder()
+                .encodeToString(Keys.secretKeyFor(SignatureAlgorithm.HS512).getEncoded());
+        Files.writeString(file, generated);
+        return generated;
+    }
 
+    public String generateToken(String username) {
+        Date now = new Date();
         return Jwts.builder()
                 .setSubject(username)
                 .setIssuedAt(now)
-                .setExpiration(expiryDate)
-                .signWith(JWT_SECRET_KEY)
+                .setExpiration(new Date(now.getTime() + expiration))
+                .signWith(key)
                 .compact();
     }
 
-    public Claims validateToken(String token) {
-        return Jwts.parserBuilder()
-                .setSigningKey(JWT_SECRET_KEY)
-                .build()
-                .parseClaimsJws(token)
-                .getBody();
-    }
-
+    /** Returns the username, or throws JwtException if the token is invalid or expired. */
     public String getUsernameFromToken(String token) {
-        Claims claims = validateToken(token);
-        return claims.getSubject();
+        return Jwts.parserBuilder().setSigningKey(key).build().parseClaimsJws(token).getBody().getSubject();
     }
 }
