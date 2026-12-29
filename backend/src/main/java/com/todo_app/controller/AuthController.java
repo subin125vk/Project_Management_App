@@ -1,31 +1,35 @@
 package com.todo_app.controller;
 
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.http.ResponseEntity;
+import com.todo_app.dto.Credentials;
+import com.todo_app.dto.RegisterRequest;
+import com.todo_app.dto.SessionResponse;
+import com.todo_app.service.AuthService;
+import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
-
-import com.todo_app.entity.UserEntity;
-import com.todo_app.entity.model.LoginResponse;
-import com.todo_app.service.AuthService;
 
 @RestController
 @RequestMapping("/api/auth")
 public class AuthController {
 
-    @Autowired
-    private AuthService authService;
+    private final AuthService authService;
 
-    @PostMapping("/login")
-    public LoginResponse login(@RequestBody UserEntity loginRequest) {
-        return authService.login(loginRequest);
+    public AuthController(AuthService authService) {
+        this.authService = authService;
     }
 
-    @PostMapping("/logout")
-    public ResponseEntity<?> logout() {
-        authService.logout();
-        return ResponseEntity.ok().body("Successfully logged out");
+    @PostMapping("/login")
+    public SessionResponse login(@Valid @RequestBody Credentials credentials) {
+        return authService.login(credentials);
+    }
+
+    @PostMapping("/register")
+    @ResponseStatus(HttpStatus.CREATED)
+    public SessionResponse register(@Valid @RequestBody RegisterRequest request) {
+        return authService.register(request);
     }
 }

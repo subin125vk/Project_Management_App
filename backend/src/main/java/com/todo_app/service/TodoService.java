@@ -1,62 +1,75 @@
 package com.todo_app.service;
 
-import java.io.IOException;
-import java.util.Optional;
-
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Service;
-
-import com.todo_app.config.MarkdownGenerator;
+import com.todo_app.dto.NoteRequest;
+import com.todo_app.dto.TodoRequest;
+import com.todo_app.entity.Note;
+import com.todo_app.entity.Priority;
 import com.todo_app.entity.Project;
+import com.todo_app.entity.Status;
 import com.todo_app.entity.Todo;
-import com.todo_app.repository.ProjectRepository;
 import com.todo_app.repository.TodoRepository;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.util.List;
 
 @Service
+@Transactional
 public class TodoService {
 
-    @Autowired
-    private ProjectRepository projectRepository;
+    private final TodoRepository todos;
+    private final ProjectService projects;
 
-    @Autowired
-    private TodoRepository todoRepository;
-
-    @Autowired
-    private MarkdownGenerator markdownGenerator;
-
-    public Todo addTodo(Long projectId, Todo todo) {
-        Optional<Project> projectOpt = projectRepository.findById(projectId);
-        if (projectOpt.isEmpty()) {
-            throw new IllegalArgumentException("Project not found with ID: " + projectId);
-        }
-        Project project = projectOpt.get();
-        todo.setProject(project); 
-        return todoRepository.save(todo);
-    }
-   
-    public Todo updateTodo(Long todoId,String description,Boolean isCompleted) {
-        Optional<Todo> todoOpt = todoRepository.findById(todoId);
-        if (todoOpt.isEmpty()) {
-            throw new IllegalArgumentException("Todo not found with ID: " + todoId);
-        }
-        Todo todo = todoOpt.get();
-        todo.setDescription(description);
-        todo.setCompleted(isCompleted);
-        return todoRepository.save(todo);
+    public TodoService(TodoRepository todos, ProjectService projects) {
+        this.todos = todos;
+        this.projects = projects;
     }
 
-    public void deleteTodoById(Long todoId) {
-        if (!todoRepository.existsById(todoId)) {
-            throw new IllegalArgumentException("Todo not found with ID: " + todoId);
-        }
-        todoRepository.deleteById(todoId);
+    public Todo add(Long projectId, TodoRequest request, String owner) {
+        Project project = projects.get(projectId, owner);
+        Todo todo = new Todo();
+        todo.setProject(project);
+        return todos.save(apply(todo, request));
     }
 
-    public String exportToGist(Long projectId) throws IOException {
-        Project project = projectRepository.findById(projectId)
-            .orElseThrow(() -> new RuntimeException("Project not found"));
+    public Todo update(Long projectId, Long todoId, TodoRequest request, String owner) {
+        Todo todo = apply(get(projectId, todoId, owner), request);
+        todo.touch();
+        return todo;
+    }
 
-        String markdown = markdownGenerator.generateMarkdown(project);
-        return markdownGenerator.uploadToGitHub(markdown, project.getTitle());
+    public void delete(Long projectId, Long todoId, String owner) {
+        Todo todo = get(projectId, todoId, owner);
+        todo.getProject().getTodos().remove(todo);
+    }
+
+    public Todo addNote(Long projectId, Long todoId, NoteRequest request, String owner) {
+        Todo todo = get(projectId, todoId, owner);
+        todo.getNotes().add(0, new Note(todo, request.body().trim()));
+        todo.touch();
+        return todos.saveAndFlush(todo);
+    }
+
+    public void deleteNote(Long projectId, Long todoId, Long noteId, String owner) {
+        if (!get(projectId, todoId, owner).getNotes().removeIf(n -> n.getId().equals(noteId))) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Note not found");
+        }
+    }
+
+    private Todo get(Long projectId, Long todoId, String owner) {
+        return todos.findByIdAndProject_IdAndProject_Owner(todoId, projectId, owner)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Work item not found"));
+    }
+
+    private Todo apply(Todo todo, TodoRequest request) {
+        todo.setDescription(request.description().trim());
+        todo.setStatus(request.status() == null ? Status.PLANNED : request.status());
+        todo.setPriority(request.priority() == null ? Priority.MEDIUM : request.priority());
+        todo.setDueDate(request.dueDate());
+        todo.setResponsible(Text.trimToNull(request.responsible()));
+        todo.setTags(request.tags() == null ? List.of() : request.tags().stream().map(String::trim).toList());
+        return todo;
     }
 }
